@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Magical Hand Controlled Tree</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js"
+        crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"
+        crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+        }
+
+        canvas {
+            display: block;
+        }
+
+        #video-container {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            width: 160px;
+            height: 120px;
+            border: 2px solid gold;
+            border-radius: 10px;
+            overflow: hidden;
+            z-index: 100;
+            opacity: 0.7;
+        }
+
+        #input_video {
+            width: 100%;
+            height: 100%;
+            transform: scaleX(-1);
+            /* مرآة */
+            object-fit: cover;
+        }
+
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: gold;
+            font-family: Arial;
+            font-size: 20px;
+            pointer-events: none;
+        }
+
+        #instructions {
+            position: absolute;
+            top: 20px;
+            width: 100%;
+            text-align: center;
+            color: white;
+            font-family: 'Arial', sans-serif;
+            pointer-events: none;
+            text-shadow: 0 0 10px gold;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="instructions">
+        <h1>MERRY CHRISTMAS</h1>
+        <p>🖐 Open Hand: SCATTER | ✊ Pinch/Fist: TREE | 👋 Move: ROTATE</p>
+    </div>
+
+    <div id="loading">Loading Camera & AI Model...</div>
+
+    <div id="video-container">
+        <video id="input_video"></video>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. إعداد THREE.JS (الجرافيك)
+        // ==========================================
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x000000, 0.02);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.z = 30;
+        camera.position.y = 10;
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        // متغيرات التحكم
+        const particles = [];
+        const originalPositions = [];
+        const scatteredPositions = [];
+        let isScattered = true; // البداية مبعثرة
+        let handX = 0; // موقع اليد للتدوير
+
+        const treeGroup = new THREE.Group();
+        scene.add(treeGroup);
+
+        // إنشاء الشجرة
+        function createTree() {
+            const particleCount = 1500;
+            const geometry = new THREE.BoxGeometry(0.5, 0.5, 0.5);
+
+            const greenMat = new THREE.MeshStandardMaterial({ color: 0x2f5e38, roughness: 0.4 });
+            const redMat = new THREE.MeshStandardMaterial({ color: 0xff0000, emissive: 0x220000 });
+            const goldMat = new THREE.MeshStandardMaterial({ color: 0xffd700, emissive: 0x332200 });
+
+            for (let i = 0; i < particleCount; i++) {
+                let material = greenMat;
+                const rand = Math.random();
+                if (rand > 0.85) material = redMat;
+                else if (rand > 0.95) material = goldMat;
+
+                const mesh = new THREE.Mesh(geometry, material);
+
+                const angle = i * 0.15;
+                const height = i * 0.025;
+                const radius = (particleCount * 0.025 - height) * 0.5;
+
+                const x = Math.cos(angle) * radius + (Math.random() - 0.5);
+                const y = height - 10;
+                const z = Math.sin(angle) * radius + (Math.random() - 0.5);
+
+                mesh.position.set((Math.random() - 0.5) * 50, (Math.random() - 0.5) * 50, (Math.random() - 0.5) * 50); // البداية عشوائية
+
+                originalPositions.push({ x, y, z });
+                scatteredPositions.push({
+                    x: (Math.random() - 0.5) * 70,
+                    y: (Math.random() - 0.5) * 70,
+                    z: (Math.random() - 0.5) * 50
+                });
+
+                mesh.rotation.set(Math.random(), Math.random(), Math.random());
+                treeGroup.add(mesh);
+                particles.push(mesh);
+            }
+
+            // النجمة
+            const starGeo = new THREE.OctahedronGeometry(1.2);
+            const starMat = new THREE.MeshStandardMaterial({ color: 0xffff00, emissive: 0xffff00, emissiveIntensity: 2 });
+            const star = new THREE.Mesh(starGeo, starMat);
+            star.position.set(0, 30, 0);
+            treeGroup.add(star);
+            particles.push(star);
+            originalPositions.push({ x: 0, y: (particleCount * 0.025) - 9, z: 0 });
+            scatteredPositions.push({ x: 0, y: 30, z: 0 });
+        }
+
+        createTree();
+
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+        scene.add(ambientLight);
+        const pointLight = new THREE.PointLight(0xffaa00, 1.5, 50);
+        pointLight.position.set(5, 10, 10);
+        scene.add(pointLight);
+
+        // حلقة الرسم
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // تدوير الشجرة بناء على حركة اليد
+            // نقوم بضرب handX في قيمة لزيادة حساسية الدوران
+            const targetRot = handX * 2;
+            treeGroup.rotation.y += (targetRot - treeGroup.rotation.y) * 0.05;
+
+            // تحريك الجزيئات
+            for (let i = 0; i < particles.length; i++) {
+                const mesh = particles[i];
+                let target;
+
+                if (isScattered) {
+                    target = scatteredPositions[i];
+                } else {
+                    target = originalPositions[i];
+                }
+
+                // Lerp movement
+                mesh.position.x += (target.x - mesh.position.x) * 0.08;
+                mesh.position.y += (target.y - mesh.position.y) * 0.08;
+                mesh.position.z += (target.z - mesh.position.z) * 0.08;
+
+                mesh.rotation.x += 0.02;
+                mesh.rotation.y += 0.02;
+            }
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // ==========================================
+        // 2. إعداد MEDIAPIPE (الكاميرا والذكاء الاصطناعي)
+        // ==========================================
+
+        const videoElement = document.getElementById('input_video');
+        const loadingElement = document.getElementById('loading');
+
+        function onResults(results) {
+            loadingElement.style.display = 'none';
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+
+                // 1. التحكم في التدوير (Rotation)
+                // نستخدم نقطة المعصم (0) أو منتصف اليد (9) لتحديد الموقع الأفقي
+                // MediaPipe يعطي x بين 0 و 1. نطرح 0.5 ليصبح المركز 0
+                // نعكس القيمة لأن الكاميرا مرآة
+                handX = -(landmarks[9].x - 0.5) * 3;
+
+                // 2. التحكم في التبعثر (Scatter vs Tree)
+                // نحسب المسافة بين رأس الإبهام (4) ورأس السبابة (8)
+                const thumbTip = landmarks[4];
+                const indexTip = landmarks[8];
+
+                const distance = Math.sqrt(
+                    Math.pow(thumbTip.x - indexTip.x, 2) +
+                    Math.pow(thumbTip.y - indexTip.y, 2)
+                );
+
+                // إذا كانت المسافة صغيرة (قبضة أو ضم الأصابع) -> شكل الشجرة
+                // إذا كانت المسافة كبيرة (يد مفتوحة) -> تبعثر
+                if (distance < 0.1) { // يمكنك تعديل هذه القيمة لضبط الحساسية
+                    isScattered = false; // تجميع
+                } else {
+                    isScattered = true;  // انفجار
+                }
+            }
+        }
+
+        const hands = new Hands({
+            locateFile: (file) => {
+                return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+            }
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+
+        hands.onResults(onResults);
+
+        const cameraUtils = new Camera(videoElement, {
+            onFrame: async () => {
+                await hands.send({ image: videoElement });
+            },
+            width: 640,
+            height: 480
+        });
+
+        cameraUtils.start();
+
+    </script>
+</body>
+
+</html>
